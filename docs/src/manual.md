@@ -325,6 +325,9 @@ BenchmarkTools provides four types related to benchmark results:
 - `TrialRatio`: a comparison between two `TrialEstimate`
 - `TrialJudgement`: a classification of the fields of a `TrialRatio` as `invariant`, `regression`, or `improvement`
 
+A `Trial` stores `times` and `gctimes` in nanoseconds and `memory` in bytes.
+A `TrialEstimate` uses the same units for `time`, `gctime`, and `memory`, even when the printed result uses other units.
+
 This section provides a limited number of examples demonstrating these types. For a thorough list of supported functionality, see [the reference document](reference.md).
 
 ### `Trial` and `TrialEstimate`
