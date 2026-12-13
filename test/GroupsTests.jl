@@ -231,6 +231,48 @@ end
 @test std(groupstrial)["g"]["t"] == std(groupstrial["g"]["t"])
 @test params(groupstrial)["g"]["t"] == params(groupstrial["g"]["t"])
 
+@testset "restructured benchmark groups" begin
+    id = ("part", 2)
+    old = @benchmarkable sin(1) evals = 7 samples = 3
+    baseline = BenchmarkGroup(
+        "cases" => BenchmarkGroup(
+            ["old"],
+            id => old,
+            "split" => old,
+            "combined" => BenchmarkGroup("part" => old),
+        ),
+    )
+    suite = BenchmarkGroup()
+    cases = addgroup!(suite, "cases", ["new"])
+    cases[id] = @benchmarkable sin(1) evals = 2 samples = 1 seconds = 2
+    cases["split"]["part"] = @benchmarkable sin(1) evals = 4 samples = 1
+    cases["combined"] = @benchmarkable sin(1) evals = 5 samples = 1
+
+    mktempdir() do dir
+        path = joinpath(dir, "params.json")
+        BenchmarkTools.save(path, params(baseline))
+        @test loadparams!(suite, BenchmarkTools.load(path)[1], :evals, :samples) === suite
+    end
+    @test params(cases[id]).evals == 7
+    @test params(cases[id]).samples == 3
+    @test params(cases[id]).seconds == 2
+    @test params(cases["split"]["part"]).evals == 4
+    @test params(cases["combined"]).evals == 5
+
+    target, previous = map((suite, baseline)) do benchmarks
+        io = IOBuffer(sprint(BenchmarkTools.save, run(benchmarks; samples=1)))
+        minimum(BenchmarkTools.load(io)[1])
+    end
+    judgement = judge(target["cases"][id], previous["cases"][id])
+    expected = BenchmarkGroup("cases" => BenchmarkGroup(["new"], id => judgement))
+    @test judge(target, previous) == expected
+    @test judge(ratio(target, previous)) == expected
+
+    unavailable = BenchmarkGroup("split" => missing)
+    @test min(cases, unavailable)["split"] === missing
+    @test max(unavailable, cases)["split"] === missing
+end
+
 # tagging #
 #---------#
 
