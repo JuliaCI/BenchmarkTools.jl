@@ -82,18 +82,29 @@ Base.iterate(group::BenchmarkGroup, i=1) = iterate(group.data, i)
 andexpr(a, b) = :($a && $b)
 andreduce(preds) = reduce(andexpr, preds)
 
-function mapvals!(f, dest::BenchmarkGroup, src::BenchmarkGroup, srcs::BenchmarkGroup...)
-    for k in keys(src)
-        if all(s -> haskey(s, k), srcs)
-            dest[k] = f(src[k], (s[k] for s in srcs)...)
+# A leaf and a subgroup at the same key have no benchmark paths in common.
+same_node_kind(a, b) = (a isa BenchmarkGroup) == (b isa BenchmarkGroup)
+
+function mapvals!(
+    f,
+    dest::BenchmarkGroup,
+    src::BenchmarkGroup,
+    srcs::BenchmarkGroup...;
+    skip_mismatches=false,
+)
+    for (k, value) in src
+        all(s -> haskey(s, k), srcs) || continue
+        others = map(s -> s[k], srcs)
+        if !skip_mismatches || all(other -> same_node_kind(value, other), others)
+            dest[k] = f(value, others...)
         end
     end
     return dest
 end
 
 mapvals!(f, group::BenchmarkGroup) = mapvals!(f, similar(group), group)
-function mapvals(f, group::BenchmarkGroup, groups::BenchmarkGroup...)
-    return mapvals!(f, similar(group), group, groups...)
+function mapvals(f, group::BenchmarkGroup, groups::BenchmarkGroup...; kwargs...)
+    return mapvals!(f, similar(group), group, groups...; kwargs...)
 end
 
 filtervals!(f, group::BenchmarkGroup) = (filter!(kv -> f(kv[2]), group.data); return group)
@@ -120,13 +131,15 @@ memory(group::BenchmarkGroup) = mapvals(memory, group)
 allocs(group::BenchmarkGroup) = mapvals(allocs, group)
 params(group::BenchmarkGroup) = mapvals(params, group)
 
-ratio(group::BenchmarkGroup, groups::BenchmarkGroup...) = mapvals(ratio, group, groups...)
+function ratio(group::BenchmarkGroup, groups::BenchmarkGroup...)
+    return mapvals(ratio, group, groups...; skip_mismatches=true)
+end
 
 """
     judge(target::BenchmarkGroup, baseline::BenchmarkGroup; [time_tolerance::Float64=0.05])
 """
 function judge(group::BenchmarkGroup, groups::BenchmarkGroup...; kwargs...)
-    return mapvals((x...) -> judge(x...; kwargs...), group, groups...)
+    return mapvals((x...) -> judge(x...; kwargs...), group, groups...; skip_mismatches=true)
 end
 
 rmskew!(group::BenchmarkGroup) = mapvals!(rmskew!, group)
@@ -171,7 +184,9 @@ end
 
 function loadparams!(group::BenchmarkGroup, paramsgroup::BenchmarkGroup, fields...)
     for (k, v) in group
-        haskey(paramsgroup, k) && loadparams!(v, paramsgroup[k], fields...)
+        haskey(paramsgroup, k) || continue
+        saved = paramsgroup[k]
+        same_node_kind(v, saved) && loadparams!(v, saved, fields...)
     end
     return group
 end
