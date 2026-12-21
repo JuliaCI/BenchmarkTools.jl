@@ -410,6 +410,83 @@ let time = 2
     @benchmark identity(time)
 end
 
+module ShadowedNames
+
+    using BenchmarkTools
+
+    # running a benchmark must not prevent defining the names below (Julia < 1.12)
+    @btime 1 evals = 1 samples = 1
+    @belapsed 1 evals = 1 samples = 1
+    @btimed 1 evals = 1 samples = 1
+    @bprofile 1 evals = 1 samples = 1
+
+    time_ns = max = println = run = 2
+    Base = Int = Ref = Union = Any = Nothing = nothing = 2
+    (+) = (-) = (/) = (:) = (==) = (!==) = 2
+    macro noinline(ex)
+        return "shadowed"
+    end
+
+    benchmark() = @benchmark time_ns evals = 2 samples = 1
+    function btime()
+        @btime (time_ns, max, x, $println) setup = (x = Int) teardown = (x) samples = 1
+    end
+    belapsed() = @belapsed time_ns evals = 2 samples = 1
+    btimed() = @btimed time_ns evals = 2 samples = 1
+    ballocated() = @ballocated time_ns evals = 2 samples = 1
+    ballocations() = @ballocations time_ns evals = 2 samples = 1
+    bprofile() = @bprofile time_ns evals = 2 samples = 1
+
+end # module
+
+module ShadowingFunctions
+
+    using BenchmarkTools
+
+    time_ns() = :time_ns
+    max(x) = (:max, x)
+    +(a, b) = (:+, a, b)
+    torn_down = []
+
+    function benchmarked()
+        @btime(
+            (time_ns(), max(x), x + $(max(1))),
+            setup = (x = time_ns()),
+            teardown = push!(torn_down, max(x)),
+            evals = 2,
+            samples = 1
+        )
+    end
+
+    # local variables of the generated code
+    function locals()
+        @btime(
+            (__evals = __evals * 2),
+            setup = (__evals = 3; __params = 4),
+            teardown = push!(torn_down, (__evals, __params)),
+            evals = 1,
+            samples = 1
+        )
+    end
+
+end # module
+
+@testset "names from the generated code in the calling module" begin
+    @test ShadowedNames.benchmark() isa BenchmarkTools.Trial
+    @test ShadowedNames.btime() == (2, 2, 2, 2)
+    @test ShadowedNames.belapsed() > 0
+    @test ShadowedNames.btimed().value == 2
+    @test ShadowedNames.ballocated() == 0
+    @test ShadowedNames.ballocations() == 0
+    @test ShadowedNames.bprofile() isa BenchmarkTools.Trial
+
+    @test ShadowingFunctions.benchmarked() ==
+        (:time_ns, (:max, :time_ns), (:+, :time_ns, (:max, 1)))
+    @test last(ShadowingFunctions.torn_down) == (:max, :time_ns)
+    @test ShadowingFunctions.locals() == 6
+    @test last(ShadowingFunctions.torn_down) == (6, 4)
+end
+
 # Ensure that interpolated values are garbage-collectable
 x = []
 x_finalized = false
