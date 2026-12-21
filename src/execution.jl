@@ -605,13 +605,13 @@ end
 # through precompilation, it is equivalent to recompile the samplefuncs.
 samplefunc_cache = Dict()
 
+# `eval` an expression with macro hygiene: names in it resolve in this module and its local
+# variables are renamed, except in the parts that are escaped, which belong to `mod`.
+hygienic_eval(mod, ex) = Core.eval(mod, Expr(:var"hygienic-scope", ex, @__MODULE__))
+
 # `eval` an expression that forcibly defines the specified benchmark at
 # top-level in order to allow transfer of locally-scoped variables into
 # benchmark scope.
-#
-# The double-underscore-prefixed variable names are not particularly hygienic - it's
-# possible for them to conflict with names used in the setup or teardown expressions.
-# A more robust solution would be preferable.
 function generate_benchmark_definition(
     eval_module, out_vars, setup_vars, quote_vars, quote_vals, core, setup, teardown, params
 )
@@ -637,13 +637,14 @@ function generate_benchmark_definition(
         local samplefunc = gensym("sample")
         type_vars = [gensym() for i in 1:(length(quote_vars) + length(setup_vars))]
         signature = Expr(:call, corefunc, quote_vars..., setup_vars...)
+        # escape name by name, `@noinline` doesn't recognize an escaped signature
         signature_def = Expr(
             :where,
             Expr(
                 :call,
-                corefunc,
+                esc(corefunc),
                 [
-                    Expr(:(::), var, type) for
+                    Expr(:(::), esc(var), type) for
                     (var, type) in zip([quote_vars; setup_vars], type_vars)
                 ]...,
             ),
@@ -661,12 +662,13 @@ function generate_benchmark_definition(
             invocation = :($(Expr(:tuple, out_vars...)) = $(signature))
             core_body = :($(core); $(returns))
         end
+        invocation, core_body = esc(invocation), esc(core_body)
         @static if isdefined(Base, :donotdelete)
             if isdefined(Base, :blackbox)
                 # Wrap each interpolated variable with blackbox inside
                 # the corefunc body to prevent LLVM from hoisting
                 # loop-invariant pure calls out of the benchmark loop (LICM).
-                barrier_stmts = [:($(v) = Base.blackbox($(v))) for v in quote_vars]
+                barrier_stmts = [:($(esc(v)) = Base.blackbox($(esc(v)))) for v in quote_vars]
                 core_body = Expr(:block, barrier_stmts..., core_body)
             end
             invocation = :(
@@ -676,19 +678,19 @@ function generate_benchmark_definition(
                 end
             )
         end
-        Core.eval(
+        hygienic_eval(
             eval_module,
             quote
                 @noinline $(signature_def) = begin
                     $(core_body)
                 end
-                @noinline function $(samplefunc)(
-                    $(Expr(:tuple, quote_vars...)),
+                @noinline function $(esc(samplefunc))(
+                    $(esc(Expr(:tuple, quote_vars...))),
                     __params::$BenchmarkTools.Parameters,
                     __sample_ref::Ref{$BenchmarkTools.SampleResult},
                     __result_ref::Union{Ref{Any},Nothing},
                 )
-                    $(setup)
+                    $(esc(setup))
                     __evals = __params.evals
                     __gc_start = Base.gc_num()
                     __start_time = time_ns()
@@ -698,7 +700,7 @@ function generate_benchmark_definition(
                     end
                     __sample_time = time_ns() - __start_time
                     __gcdiff = Base.GC_Diff(Base.gc_num(), __gc_start)
-                    $(teardown)
+                    $(esc(teardown))
                     if __result_ref !== nothing
                         __result_ref[] = __return_val
                     end
@@ -744,9 +746,12 @@ is the *minimum* elapsed time measured during the benchmark.
 macro belapsed(args...)
     return esc(
         quote
-            $BenchmarkTools.time(
-                $BenchmarkTools.minimum($BenchmarkTools.@benchmark $(args...))
-            ) / 1e9
+            $Base.:/(
+                $BenchmarkTools.time(
+                    $BenchmarkTools.minimum($BenchmarkTools.@benchmark $(args...))
+                ),
+                1e9,
+            )
         end,
     )
 end
@@ -823,13 +828,13 @@ macro btime(args...)
             )
             local $trialmin = $BenchmarkTools.minimum($trial)
             local $trialallocs = $BenchmarkTools.allocs($trialmin)
-            println(
+            $Base.println(
                 "  ",
                 $BenchmarkTools.prettytime($BenchmarkTools.time($trialmin)),
                 " (",
                 $trialallocs,
                 " allocation",
-                $trialallocs == 1 ? "" : "s",
+                $Base.:(==)($trialallocs, 1) ? "" : "s",
                 ": ",
                 $BenchmarkTools.prettymemory($BenchmarkTools.memory($trialmin)),
                 ")",
@@ -870,10 +875,10 @@ macro btimed(args...)
             local $trialmin = $BenchmarkTools.minimum($trial)
             (
                 value=$result,
-                time=$BenchmarkTools.time($trialmin) / 1e9,  # `@timed` macro returns elapsed time in seconds
+                time=$Base.:/($BenchmarkTools.time($trialmin), 1e9),  # `@timed` macro returns elapsed time in seconds
                 bytes=$BenchmarkTools.memory($trialmin),
                 alloc=$BenchmarkTools.allocs($trialmin),
-                gctime=$BenchmarkTools.gctime($trialmin) / 1e9,
+                gctime=$Base.:/($BenchmarkTools.gctime($trialmin), 1e9),
             )
         end,
     )
@@ -908,7 +913,7 @@ macro bprofile(args...)
             local $tmp = $BenchmarkTools.@benchmarkable $(args...)
             $(
                 if hasevals(params)
-                    :(run(
+                    :($BenchmarkTools.run(
                         $tmp, $BenchmarkTools.Parameters($tmp.params; evals=1); warmup=false
                     ))
                 else
