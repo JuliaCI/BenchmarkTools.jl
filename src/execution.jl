@@ -440,11 +440,16 @@ end
     quasiquote!(expr::Expr, vars::Vector{Symbol}, vals::Vector{Expr})
 
 Replace every interpolated value in `expr` with a placeholder variable and
-store the resulting variable / value pairings in `vars` and `vals`.
+store the resulting variable / value pairings in `vars` and `vals`. A variable
+that is interpolated more than once gets a single placeholder.
 """
 quasiquote!(ex, _...) = ex
 function quasiquote!(ex::Expr, vars::Vector{Symbol}, vals::Vector{Expr})
     if ex.head === :($)
+        if isa(ex.args[1], Symbol)
+            i = findfirst(==(ex), vals)
+            i === nothing || return vars[i]
+        end
         var = isa(ex.args[1], Symbol) ? gensym(ex.args[1]) : gensym()
         push!(vars, var)
         push!(vals, ex)
