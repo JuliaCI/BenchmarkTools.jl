@@ -496,6 +496,21 @@ b = x = nothing
 GC.gc()
 @test x_finalized
 
+@testset "variable interpolated more than once" begin
+    x = 100
+    n = Ref(0)
+
+    # every use of the variable refers to the same placeholder
+    @test (@btimed map($x -> $x + 1, 1:3) samples = 1 evals = 1).value == 2:4
+    @test (@btimed ($x = 5; $x) samples = 1 evals = 1).value == 5
+    @test (@btimed y + $x setup = (y = $x) samples = 1 evals = 1).value == 200
+    @test length((@benchmarkable $x + y setup = (y = $x) teardown = ($x)).quote_vals) == 1
+    @test x == 100
+
+    # interpolated expressions are still evaluated one by one
+    @test (@btimed ($(n[] += 1), $(n[] += 1)) samples = 1 evals = 1).value == (1, 2)
+end
+
 # Ensure the harness itself doesn't allocate for a zero-allocation benchmark
 let b = @benchmarkable sin($(1))
     tune!(b)
