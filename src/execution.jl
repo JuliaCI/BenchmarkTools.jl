@@ -465,16 +465,16 @@ end
 """
     substitute_syms(expr::Expr, old_new::Dict{Symbol, Symbol})
 
-Substitute symbols in `expr` using substitutions in `old_new`.
+Prepare `expr` for the cache key: substitute symbols using substitutions in `old_new`,
+and pair every literal with its type, because `isequal(1, 1.0)`.
 """
-substitute_syms(ex, _...) = ex
+substitute_syms(ex, _...) = (typeof(ex), ex)
 substitute_syms(ex::Symbol, old_new::Dict{Symbol,Symbol}) = get(old_new, ex, ex)
+function substitute_syms(ex::QuoteNode, old_new::Dict{Symbol,Symbol})
+    return QuoteNode(substitute_syms(ex.value, old_new))
+end
 function substitute_syms(ex::Expr, old_new::Dict{Symbol,Symbol})
-    if ex.head !== :quote
-        return Expr(ex.head, map(x -> substitute_syms(x, old_new), ex.args)...)
-    else
-        return ex
-    end
+    return Expr(ex.head, map(x -> substitute_syms(x, old_new), ex.args)...)
 end
 
 @doc raw"""
