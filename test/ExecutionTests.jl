@@ -511,6 +511,30 @@ GC.gc()
     @test (@btimed ($(n[] += 1), $(n[] += 1)) samples = 1 evals = 1).value == (1, 2)
 end
 
+@testset "literals that differ only in type" begin
+    @test (@btimed 1 samples = 1 evals = 1).value === 1
+    @test (@btimed 1.0 samples = 1 evals = 1).value === 1.0
+
+    @test (@btimed identity(1) samples = 1 evals = 1).value === 1
+    @test (@btimed identity(1.0) samples = 1 evals = 1).value === 1.0
+    @test (@btimed identity(true) samples = 1 evals = 1).value === true
+
+    @test (@btimed identity(x) setup = (x = 1) samples = 1 evals = 1).value === 1
+    @test (@btimed identity(x) setup = (x = 1.0) samples = 1 evals = 1).value === 1.0
+
+    # quoted code
+    @test (@btimed identity(:(a + 1)) samples = 1 evals = 1).value.args[end] === 1
+    @test (@btimed identity(:(a + 1.0)) samples = 1 evals = 1).value.args[end] === 1.0
+    @test (@btimed identity(:(1)) samples = 1 evals = 1).value === 1
+    @test (@btimed identity(:(1.0)) samples = 1 evals = 1).value === 1.0
+
+    # the same benchmark is still compiled only once
+    @benchmarkable identity(0x2a)
+    n = length(BenchmarkTools.samplefunc_cache)
+    @benchmarkable identity(0x2a)
+    @test length(BenchmarkTools.samplefunc_cache) == n
+end
+
 # Ensure the harness itself doesn't allocate for a zero-allocation benchmark
 let b = @benchmarkable sin($(1))
     tune!(b)
